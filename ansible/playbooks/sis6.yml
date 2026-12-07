@@ -1,0 +1,62 @@
+---
+# Reuse the SIS 4 roles and smoke tests.
+- import_playbook: site.yml
+
+- name: Deploy and verify the SIS 5 container
+  hosts: taskflow
+  become: true
+  vars:
+    taskflow_image: docker.io/hesgjaa/taskflow-sis5:latest
+    taskflow_container: taskflow-sis5
+    taskflow_port: 8081
+  tasks:
+    - name: Install Docker and curl
+      ansible.builtin.apt:
+        name: [docker.io, curl]
+        state: present
+        update_cache: true
+    - name: Start Docker
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+    - name: Check whether the container exists
+      ansible.builtin.command: docker container inspect {{ taskflow_container }}
+      register: container_info
+      failed_when: false
+      changed_when: false
+    - name: Pull and create the container
+      when: container_info.rc != 0
+      block:
+        - name: Pull the published image
+          ansible.builtin.command: docker pull {{ taskflow_image }}
+        - name: Run the container on the local interface
+          ansible.builtin.command: >-
+            docker run -d --restart unless-stopped
+            --name {{ taskflow_container }}
+            -p 127.0.0.1:{{ taskflow_port }}:80 {{ taskflow_image }}
+    - name: Start the container if it is stopped
+      ansible.builtin.command: docker start {{ taskflow_container }}
+      when: container_info.rc == 0 and not ((container_info.stdout | from_json)[0].State.Running)
+    - name: Verify Docker application
+      ansible.builtin.uri:
+        url: http://127.0.0.1:{{ taskflow_port }}/
+        status_code: 200
+        return_content: true
+      register: http_result
+      until: http_result.status | default(0) == 200
+      retries: 10
+      delay: 2
+    - name: Verify expected application content
+      ansible.builtin.assert:
+        that: "'TaskFlow SIS5' in http_result.content"
+    - name: Verify Python service
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8080/
+        status_code: 200
+    - name: Show running containers
+      ansible.builtin.command: docker ps
+      register: containers
+      changed_when: false
+    - ansible.builtin.debug:
+        var: containers.stdout_lines

@@ -1,0 +1,97 @@
+---
+# SIS 3 - Package installation and firewall
+
+- name: Install SIS3 packages
+  ansible.builtin.apt:
+    name:
+      - graphviz
+      - nftables
+      - python3-venv
+      - python3-packaging
+      - curl
+      - ca-certificates
+      - openssh-server
+    state: present
+    update_cache: true
+
+# GitHub CLI repository
+
+- name: Create APT keyrings directory
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Download GitHub CLI signing key
+  ansible.builtin.get_url:
+    url: https://cli.github.com/packages/githubcli-archive-keyring.gpg
+    dest: /etc/apt/keyrings/githubcli-archive-keyring.gpg
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Configure GitHub CLI repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/github-cli.list
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      deb [signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main
+
+- name: Install GitHub CLI
+  ansible.builtin.apt:
+    name: gh
+    state: present
+    update_cache: true
+
+# Python environment
+
+- name: Create Python environment and install Requests
+  ansible.builtin.pip:
+    name: requests
+    virtualenv: /opt/taskflow/.venv
+    virtualenv_command: /usr/bin/python3 -m venv
+    state: present
+
+# Firewall
+
+- name: Install firewall configuration
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../sis3/firewall.nft"
+    dest: /etc/taskflow/firewall.nft
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Restart SIS3 firewall
+
+- name: Install firewall systemd service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/sis3-firewall.service
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      [Unit]
+      Description=SIS3 TaskFlow Firewall
+      After=nftables.service
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStartPre=-/usr/sbin/nft delete table inet sis3
+      ExecStart=/usr/sbin/nft -f /etc/taskflow/firewall.nft
+      ExecStop=-/usr/sbin/nft delete table inet sis3
+
+      [Install]
+      WantedBy=multi-user.target
+  notify: Restart SIS3 firewall
+
+- name: Enable and start SIS3 firewall
+  ansible.builtin.systemd_service:
+    name: sis3-firewall
+    enabled: true
+    state: started
+    daemon_reload: true

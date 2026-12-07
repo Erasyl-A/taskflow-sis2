@@ -1,0 +1,125 @@
+---
+# SIS 4 - Automated Smoke Tests
+
+- name: Test TaskFlow users
+  ansible.builtin.command:
+    argv:
+      - id
+      - "{{ item }}"
+  loop:
+    - administrator
+    - developer
+    - auditor
+    - automation_bot
+    - taskflow
+  changed_when: false
+
+- name: Test TaskFlow groups
+  ansible.builtin.command:
+    argv:
+      - getent
+      - group
+      - "{{ item }}"
+  loop:
+    - taskflow-admin
+    - taskflow-dev
+    - taskflow-audit
+    - taskflow-automation
+    - taskflow
+  changed_when: false
+
+- name: Test sudoers configuration
+  ansible.builtin.command:
+    argv:
+      - visudo
+      - -cf
+      - /etc/sudoers.d/taskflow
+  changed_when: false
+
+- name: Test required directories and files
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - /opt/taskflow
+    - /etc/taskflow
+    - /var/log/taskflow
+    - /srv/taskflow/backups
+    - /opt/taskflow/app.py
+    - /etc/systemd/system/taskflow.service
+    - /home/automation_bot/.ssh/authorized_keys
+    - /etc/taskflow/firewall.nft
+  register: taskflow_files
+
+- name: Verify required paths exist
+  ansible.builtin.assert:
+    that:
+      - item.stat.exists
+    fail_msg: "Missing path: {{ item.item }}"
+  loop: "{{ taskflow_files.results }}"
+
+- name: Test Graphviz
+  ansible.builtin.command: dot -V
+  changed_when: false
+
+- name: Test GitHub CLI
+  ansible.builtin.command: gh --version
+  changed_when: false
+
+- name: Test Python Requests
+  ansible.builtin.command:
+    argv:
+      - /opt/taskflow/.venv/bin/python
+      - -c
+      - "import requests; print(requests.__version__)"
+  changed_when: false
+
+- name: Test systemd services
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - is-active
+      - "{{ item }}"
+  loop:
+    - ssh
+    - taskflow
+    - sis3-firewall
+  changed_when: false
+
+- name: Test enabled services
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - is-enabled
+      - "{{ item }}"
+  loop:
+    - ssh
+    - taskflow
+    - sis3-firewall
+  changed_when: false
+
+- name: Test TaskFlow HTTP
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8080/
+    method: GET
+    status_code: 200
+    return_content: true
+  register: taskflow_http
+
+- name: Verify TaskFlow HTTP response
+  ansible.builtin.assert:
+    that:
+      - "'TaskFlow service is running!' in taskflow_http.content"
+
+- name: Test firewall table
+  ansible.builtin.command:
+    argv:
+      - nft
+      - list
+      - table
+      - inet
+      - sis3
+  changed_when: false
+
+- name: Show success message
+  ansible.builtin.debug:
+    msg: "ALL TASKFLOW SMOKE TESTS PASSED"

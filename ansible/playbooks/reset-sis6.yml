@@ -1,0 +1,13 @@
+---
+- name: Remove the TaskFlow SIS 5 demo container only
+  hosts: taskflow
+  become: true
+  tasks:
+    - name: Inspect the container
+      ansible.builtin.command: docker container inspect taskflow-sis5
+      register: inspect_result
+      failed_when: false
+      changed_when: false
+    - name: Remove the demo container
+      ansible.builtin.command: docker rm -f taskflow-sis5
+      when: inspect_result.rc == 0

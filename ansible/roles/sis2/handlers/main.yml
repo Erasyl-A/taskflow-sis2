@@ -1,0 +1,6 @@
+---
+- name: Restart TaskFlow
+  ansible.builtin.systemd_service:
+    name: taskflow
+    daemon_reload: true
+    state: restarted

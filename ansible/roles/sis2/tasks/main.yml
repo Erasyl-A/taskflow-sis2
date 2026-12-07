@@ -1,0 +1,141 @@
+---
+# 1. Install required packages
+
+- name: Install required packages
+  ansible.builtin.apt:
+    name:
+      - openssh-server
+      - python3
+      - sudo
+    state: present
+    update_cache: true
+
+# 2. Create groups
+
+- name: Create TaskFlow groups
+  ansible.builtin.group:
+    name: "{{ item }}"
+    state: present
+  loop:
+    - taskflow-admin
+    - taskflow-dev
+    - taskflow-audit
+    - taskflow-automation
+    - taskflow
+
+# 3. Create human users
+
+- name: Create TaskFlow users
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    shell: /bin/bash
+    create_home: true
+    groups: "{{ item.groups }}"
+    append: true
+    state: present
+  loop:
+    - { name: administrator, groups: "sudo,taskflow-admin" }
+    - { name: developer, groups: "taskflow-dev" }
+    - { name: auditor, groups: "taskflow-audit" }
+    - { name: automation_bot, groups: "taskflow-automation,taskflow-dev" }
+
+# 4. Create service account
+
+- name: Create TaskFlow service account
+  ansible.builtin.user:
+    name: taskflow
+    group: taskflow
+    system: true
+    create_home: false
+    shell: /usr/sbin/nologin
+    state: present
+
+# 5. Create directories
+
+- name: Create TaskFlow directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: /opt/taskflow, owner: taskflow, group: taskflow-dev, mode: '0775' }
+    - { path: /etc/taskflow, owner: root, group: taskflow, mode: '0750' }
+    - { path: /var/log/taskflow, owner: taskflow, group: taskflow-audit, mode: '0750' }
+    - { path: /srv/taskflow/backups, owner: root, group: taskflow-admin, mode: '0750' }
+
+# 6. Configure sudoers
+
+- name: Configure TaskFlow sudoers
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/taskflow
+    owner: root
+    group: root
+    mode: '0440'
+    validate: '/usr/sbin/visudo -cf %s'
+    content: |
+      %taskflow-dev ALL=(root) /usr/bin/systemctl restart taskflow, /usr/bin/systemctl status taskflow
+      %taskflow-audit ALL=(root) /usr/bin/journalctl -u taskflow, /usr/bin/systemctl status taskflow
+      automation_bot ALL=(root) NOPASSWD: /usr/bin/systemctl restart taskflow, /usr/bin/systemctl status taskflow, /usr/bin/systemctl status taskflow --no-pager
+
+# 7. Configure SSH
+
+- name: Enable SSH service
+  ansible.builtin.systemd_service:
+    name: ssh
+    enabled: true
+    state: started
+
+- name: Create SSH directory for automation_bot
+  ansible.builtin.file:
+    path: /home/automation_bot/.ssh
+    state: directory
+    owner: automation_bot
+    group: automation_bot
+    mode: '0700'
+
+- name: Install SSH public key
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../files/taskflow_automation.pub"
+    dest: /home/automation_bot/.ssh/authorized_keys
+    owner: automation_bot
+    group: automation_bot
+    mode: '0600'
+
+# 8. Install TaskFlow application
+
+- name: Install TaskFlow application
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../service/app.py"
+    dest: /opt/taskflow/app.py
+    owner: taskflow
+    group: taskflow-dev
+    mode: '0750'
+  notify: Restart TaskFlow
+
+# 9. Install systemd service
+
+- name: Install TaskFlow systemd unit
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../systemd/taskflow.service"
+    dest: /etc/systemd/system/taskflow.service
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Restart TaskFlow
+
+# 10. Start TaskFlow service
+
+- name: Enable and start TaskFlow service
+  ansible.builtin.systemd_service:
+    name: taskflow
+    daemon_reload: true
+    enabled: true
+    state: started
+
+# 11. Verify TaskFlow service
+
+- name: Check TaskFlow service
+  ansible.builtin.command: systemctl is-active taskflow
+  changed_when: false

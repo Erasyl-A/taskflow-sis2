@@ -1,0 +1,16 @@
+---
+- name: Deploy TaskFlow Infrastructure
+  hosts: taskflow
+  become: true
+
+  roles:
+    - sis2
+    - sis3
+
+  tasks:
+    - name: Apply pending service restarts
+      ansible.builtin.meta: flush_handlers
+
+    - name: Execute smoke tests
+      ansible.builtin.include_role:
+        name: smoke
